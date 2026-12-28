@@ -1,0 +1,8 @@
+# Only for the automated tests; simulation and replay need no packages.
+pytest>=8,<9
+fastapi==0.115.6
+uvicorn==0.34.0
+httpx==0.28.1
+openai==1.109.1
+python-dotenv==1.0.1
+numpy==2.2.1

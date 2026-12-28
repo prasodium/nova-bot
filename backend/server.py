@@ -8,6 +8,7 @@
 # =====================================================================
 import asyncio
 import json
+import math
 import time
 import contextlib
 
@@ -19,11 +20,15 @@ import config
 from ai import vision, planner, tts, stt, chat
 from robot.controller import RobotState, decision_to_commands
 from robot import protocol
+from safety.gate import MOTION, SafetyGate
+from session_log import SessionLog, session_path
 
 app = FastAPI(title="AI Robot Brain")
 state = RobotState()
 state.autonomous = config.AUTONOMOUS_ON_START
 goal = config.ROBOT_GOAL
+gate = SafetyGate(state, config.MAX_SPEED, config.FRONT_STOP_CM, config.REQUIRE_DISTANCE_SENSOR)
+session: SessionLog | None = None
 
 robot_ws: WebSocket | None = None
 last_decision: dict = {}
@@ -37,15 +42,40 @@ MAX_CAPTURE_S = 6.0   # safety net: force-finalize a stuck capture (e.g. a lost 
 AUDIO_FRAME_BYTES = 8192   # chunk size when streaming TTS down to the robot
 
 
+def record(kind: str, now: float | None = None, **fields):
+    if session is not None:
+        session.write(kind, time.monotonic() if now is None else now, **fields)
+
+
 async def send_cmd(cmd: dict) -> bool:
+    """The only way to the robot. Motion commands pass the safety gate here."""
     if robot_ws is None:
         return False
+    if cmd.get("action") in MOTION:
+        now = time.monotonic()
+        requested, cmd = cmd, gate.filter(cmd, now)
+        record("command", now, requested=requested, sent=cmd, verdict=gate.last_verdict)
+        if cmd != requested:
+            print(f"[safety] {requested['action']} -> {cmd['action']}: {gate.last_verdict['reason']}")
     try:
         await robot_ws.send_text(json.dumps(cmd))
         return True
     except Exception as e:
         print(f"[ws] send failed: {e}")
         return False
+
+
+async def act_on(decision: dict, origin: str):
+    """Turn a decision into commands and send them (through the gate)."""
+    record("decision", origin=origin, data=decision)
+    for cmd in decision_to_commands(decision, state, config.MAX_SPEED):
+        await send_cmd(cmd)
+
+
+async def stop_now():
+    """Stop, and invalidate decisions that are still being computed."""
+    gate.note_stop()
+    await send_cmd(protocol.stop())
 
 
 async def say(text: str):
@@ -91,6 +121,13 @@ async def handle_utterance(text: str):
     if not is_for_me:
         return  # not addressed by name — ignore silently
 
+    # Stop comes first: before mood words ("stop, I'm dizzy") and before any speech.
+    if chat.parse_direct_command(command) == "stop":
+        await stop_now()
+        await say("Okay, stop.")
+        return
+    epoch = gate.epoch
+
     # Fast path: a mood word -> just change expression, no movement/LLM call.
     mood = chat.parse_direct_mood(command)
     if mood:
@@ -101,15 +138,15 @@ async def handle_utterance(text: str):
     # Fast path: simple movement phrase -> act immediately, short spoken ack.
     action = chat.parse_direct_command(command)
     if action:
-        cmds = decision_to_commands({"action": action, "speed": 0.5},
-                                    state, config.MAX_SPEED)
+        decision = {"action": action, "speed": 0.5}
+        cmds = decision_to_commands(decision, state, config.MAX_SPEED)
         # If a forward request got turned away for safety, say so.
         if action == "forward" and cmds and cmds[0].get("action") != "drive":
             await say("There's something ahead, so I'll turn instead.")
         else:
             await say(f"Okay, {action.replace('_', ' ')}.")
-        for cmd in cmds:
-            await send_cmd(cmd)
+        if gate.epoch == epoch:     # not stopped while speaking
+            await act_on(decision, "voice")
         return
 
     # Otherwise: conversational reply (LLM, can see the camera).
@@ -119,10 +156,8 @@ async def handle_utterance(text: str):
         await send_cmd(protocol.mood(r["mood"]))
     await say(r.get("say", ""))
     act = r.get("action")
-    if act:
-        for cmd in decision_to_commands({"action": act, "speed": r.get("speed", 0.4)},
-                                        state, config.MAX_SPEED):
-            await send_cmd(cmd)
+    if act and gate.epoch == epoch:     # not stopped while thinking or speaking
+        await act_on({"action": act, "speed": r.get("speed", 0.4)}, "chat")
 
 
 # ---------------------------------------------------------------- WebSocket
@@ -132,6 +167,7 @@ async def ws_robot(ws: WebSocket):
     await ws.accept()
     robot_ws = ws
     print("[ws] robot connected")
+    record("link", up=True)
     await send_cmd(protocol.config(max_speed=config.MAX_SPEED))
     try:
         while True:
@@ -151,7 +187,9 @@ async def ws_robot(ws: WebSocket):
                 continue
             mtype = data.get("type")
             if mtype == "telemetry":
-                state.update_telemetry(data)
+                now = time.monotonic()
+                state.update_telemetry(data, now)
+                record("telemetry", now, data=data)
                 # Safety net: a voice_end can be lost (e.g. a WS hiccup right as
                 # the firmware sends it), which would otherwise leave capture
                 # stuck on forever since nothing else prompts a retry.
@@ -162,6 +200,7 @@ async def ws_robot(ws: WebSocket):
             elif mtype == "event":
                 name, val = data.get("name"), data.get("value")
                 print(f"[event] {name} = {val}")
+                record("event", data=data)
                 if name == "voice_audio":
                     _capturing_voice = True
                     _capture_started_at = time.time()
@@ -183,6 +222,8 @@ async def ws_robot(ws: WebSocket):
         print("[ws] robot disconnected")
         if robot_ws is ws:
             robot_ws = None
+            state.disconnected()
+            record("link", up=False)
         # Discard any in-flight capture — a disconnect mid-utterance means we
         # don't have the full clip anyway, and staying "stuck" would otherwise
         # silently swallow every voice command after reconnect.
@@ -201,28 +242,42 @@ async def think_loop():
         if state.tilt_fault:
             await send_cmd(protocol.stop())
             continue
+        epoch = gate.epoch
         jpeg = await vision.grab_frame()
         if jpeg is None:
             continue
         decision = await planner.decide(jpeg, state.telemetry, goal)
+        # The LLM call takes seconds. If someone hit stop or took over meanwhile,
+        # this decision is out of date and must not move the robot.
+        if gate.epoch != epoch or not state.autonomous:
+            print("[brain] stopped while thinking — decision dropped")
+            continue
         global last_decision
         last_decision = decision
         state.last_scene = decision.get("scene", "")
         print(f"[brain] {decision}")
         if decision.get("mood"):
             await send_cmd(protocol.mood(decision["mood"]))
-        for cmd in decision_to_commands(decision, state, config.MAX_SPEED):
-            await send_cmd(cmd)
+        await act_on(decision, "planner")
         await say(decision.get("say", ""))
 
 
 @contextlib.asynccontextmanager
 async def _lifespan(application: FastAPI):
+    global session
+    if config.RECORD_SESSION:
+        session = SessionLog(session_path(config.RECORD_DIR), "robot", {
+            "max_speed": config.MAX_SPEED, "front_stop_cm": config.FRONT_STOP_CM,
+            "require_distance": config.REQUIRE_DISTANCE_SENSOR}, time.monotonic())
+        print(f"[log] recording to {session.path}")
     task = asyncio.create_task(think_loop())
     yield
     task.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await task
+    if session is not None:
+        session.close()
+        session = None
 
 app.router.lifespan_context = _lifespan
 
@@ -231,13 +286,14 @@ app.router.lifespan_context = _lifespan
 @app.get("/status")
 async def status():
     return {"robot_connected": robot_ws is not None, "autonomous": state.autonomous,
+            "estop": gate.estopped, "last_verdict": gate.last_verdict,
             "goal": goal, "telemetry": state.telemetry, "last_decision": last_decision}
 
 @app.post("/autonomy")
 async def set_autonomy(payload: dict):
     state.autonomous = bool(payload.get("on", False))
     if not state.autonomous:
-        await send_cmd(protocol.stop())
+        await stop_now()
     return {"autonomous": state.autonomous}
 
 @app.post("/goal")
@@ -249,15 +305,40 @@ async def set_goal(payload: dict):
 @app.post("/drive")
 async def manual_drive(payload: dict):
     state.autonomous = False
-    cmd = protocol.drive(float(payload.get("linear", 0.0)),
-                         float(payload.get("angular", 0.0)),
-                         int(payload.get("duration_ms", 400)))
-    return JSONResponse({"sent": await send_cmd(cmd), "cmd": cmd})
+    gate.note_stop()          # manual control overrides a decision in flight
+    try:
+        cmd = protocol.drive(float(payload.get("linear", 0.0)),
+                             float(payload.get("angular", 0.0)),
+                             int(payload.get("duration_ms", 400)))
+    except (TypeError, ValueError, OverflowError):
+        await stop_now()
+        return JSONResponse({"error": "linear, angular and duration_ms must be numbers"}, 422)
+    if not all(math.isfinite(cmd[k]) for k in ("linear", "angular")):
+        await stop_now()
+        return JSONResponse({"error": "linear and angular must be finite"}, 422)
+    sent = await send_cmd(cmd)
+    return {"sent": sent, "cmd": cmd, "safety": gate.last_verdict if sent else {}}
 
 @app.post("/stop")
 async def manual_stop():
     state.autonomous = False
+    gate.note_stop()
     return {"sent": await send_cmd(protocol.stop())}
+
+@app.post("/estop")
+async def estop():
+    """Latching stop: no motion from any source until /estop/reset."""
+    state.autonomous = False
+    gate.estop()
+    record("estop", on=True)
+    return {"estop": True, "sent": await send_cmd(protocol.stop())}
+
+@app.post("/estop/reset")
+async def estop_reset():
+    """Clears the latch. Autonomy stays off until it is enabled again."""
+    gate.reset_estop()
+    record("estop", on=False)
+    return {"estop": False}
 
 @app.post("/say")
 async def say_endpoint(payload: dict):

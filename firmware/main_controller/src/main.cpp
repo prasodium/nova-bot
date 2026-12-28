@@ -30,6 +30,8 @@ uint32_t gDriveUntilMs = 0;   // 0 = no auto-stop
 // turn_to state
 bool  gTurning = false;
 float gTurnTargetDeg = 0;
+uint32_t gTurnStartMs = 0;
+bool  gImuOk = false;        // no IMU -> no heading feedback -> turn_to is refused
 
 bool  gTiltFault = false;
 float gLeftRpm = 0, gRightRpm = 0;   // cached from the control loop
@@ -67,6 +69,9 @@ void applyMotion(float dt) {
   uint32_t now = millis();
   if (gDriveUntilMs && now > gDriveUntilMs) { gTargetLin = gTargetAng = 0; gDriveUntilMs = 0; }
   if (now - gLastCmdMs > gCmdTimeoutMs)     { gTargetLin = gTargetAng = 0; }
+  // A turn is one command that outlives the watchdog window, so it needs its
+  // own bounds: it ends when the link drops or when it takes too long.
+  if (gTurning && (!comms::connected() || now - gTurnStartMs > TURN_TIMEOUT_MS)) gTurning = false;
 
   float lin = constrain(gTargetLin, -gMaxSpeed, gMaxSpeed);
   float ang = constrain(gTargetAng, -gMaxSpeed, gMaxSpeed);
@@ -111,7 +116,10 @@ void applyMotion(float dt) {
     // e > 0 means the target heading is counter-clockwise from us; command
     // positive angular (left/CCW) so yaw increases toward the target.
     float e = angleErr(gTurnTargetDeg, imu::heading());
-    if (fabsf(e) < 3.0f) { gTurning = false; lin = ang = 0; }
+    if (fabsf(e) < 3.0f) {
+      gTurning = false; lin = ang = 0;
+      gBlocked = false;   // facing a new way; the reflexes re-latch if needed
+    }
     else { lin = 0; ang = constrain(e / 90.0f, -gMaxSpeed, gMaxSpeed); }
   }
 
@@ -146,6 +154,17 @@ void applyMotion(float dt) {
   motors::setRight(constrain(outR, -1.0f, 1.0f));
 }
 
+// Reads a normalized -1..1 field. False if it is present but not a finite number.
+bool readUnit(JsonVariantConst v, float &out) {
+  out = 0.0f;
+  if (v.isNull()) return true;
+  if (!v.is<float>()) return false;
+  out = v.as<float>();
+  if (!isfinite(out)) { out = 0.0f; return false; }
+  out = constrain(out, -1.0f, 1.0f);
+  return true;
+}
+
 void handleCommand(const String &text) {
   JsonDocument doc;
   if (deserializeJson(doc, text)) return;
@@ -155,17 +174,27 @@ void handleCommand(const String &text) {
   const char *action = doc["action"] | "";
   uint32_t cmdId = doc["cmd_id"] | 0;
   gLastCmdMs = millis();
+  bool ok = true;
 
   if (!strcmp(action, "drive")) {
     gTurning = false;
-    gBlocked = false; gBackoffUntilMs = 0; gStallSinceMs = 0;  // brain reacted
-    gTargetLin = doc["linear"]  | 0.0f;
-    gTargetAng = doc["angular"] | 0.0f;
+    // The brain reacted, so drop the latch. A running back-off and the stall
+    // timer are NOT reset: commands streamed faster than STALL_MS would
+    // otherwise keep the stall reflex from ever tripping.
+    gBlocked = false;
+    float lin, ang;
+    bool linOk = readUnit(doc["linear"], lin), angOk = readUnit(doc["angular"], ang);
+    ok = linOk && angOk;
+    gTargetLin = ok ? lin : 0.0f;     // malformed -> stop, never "full speed"
+    gTargetAng = ok ? ang : 0.0f;
     uint32_t dur = doc["duration_ms"] | 0;
     gDriveUntilMs = dur ? millis() + dur : 0;
   } else if (!strcmp(action, "turn_to")) {
-    gTurning = true;
-    gTurnTargetDeg = doc["heading_deg"] | imu::heading();
+    gTargetLin = gTargetAng = 0; gDriveUntilMs = 0;   // don't resume an old drive afterwards
+    float deg = doc["heading_deg"] | NAN;
+    ok = gImuOk && isfinite(deg) && fabsf(deg) <= 360.0f;
+    gTurning = ok;
+    if (ok) { gTurnTargetDeg = deg; gTurnStartMs = millis(); }
   } else if (!strcmp(action, "stop")) {
     gTurning = false; gTargetLin = gTargetAng = 0; gDriveUntilMs = 0;
     motors::stop();
@@ -182,10 +211,16 @@ void handleCommand(const String &text) {
     gMood = display::moodFromName(moodName);
     gMoodUntilMs = millis() + MOOD_HOLD_MS;
   } else if (!strcmp(action, "config")) {
-    if (doc["max_speed"].is<float>())      gMaxSpeed = doc["max_speed"];
-    if (doc["cmd_timeout_ms"].is<int>())   gCmdTimeoutMs = doc["cmd_timeout_ms"];
+    if (!doc["max_speed"].isNull()) {
+      float v;
+      if (readUnit(doc["max_speed"], v) && v >= 0.0f) gMaxSpeed = v; else ok = false;
+    }
+    if (!doc["cmd_timeout_ms"].isNull()) {
+      int v = doc["cmd_timeout_ms"] | 0;
+      if (v > 0) gCmdTimeoutMs = min(v, CMD_TIMEOUT_MAX_MS); else ok = false;
+    }
   }
-  comms::sendAck(cmdId, true);
+  comms::sendAck(cmdId, ok);
 }
 
 // Incoming binary frames from the backend = TTS audio (PCM16 mono @ AMP_SAMPLE_RATE).
@@ -218,14 +253,14 @@ void setup() {
   // bus. Calling it a second time (e.g. from display::begin() running first)
   // was observed to corrupt I2C transactions (flooded "i2cWriteReadNonStop"
   // errors), so display always comes up after imu, matching the working order.
-  bool imuOk = imu::begin();
-  if (!imuOk) Serial.println("[imu] MPU6050 NOT found — check wiring!");
+  gImuOk = imu::begin();
+  if (!gImuOk) Serial.println("[imu] MPU6050 NOT found — check wiring!");
 
   if (!display::begin()) Serial.println("[oled] SH1106 NOT found — check wiring!");
 
   display::showBoot("Calibrating IMU", "Keep me still...");
 
-  if (imuOk) { imu::calibrate(); Serial.println("[imu] ok"); }
+  if (gImuOk) { imu::calibrate(); Serial.println("[imu] ok"); }
 
   display::showBoot("AI Robot", "WiFi connecting...");
 
@@ -266,7 +301,7 @@ void loop() {
     lastTeleMs = nowMs;
     comms::sendTelemetry(imu::heading(), imu::pitch(), imu::roll(),
                          gLeftRpm, gRightRpm, encoders::leftTicks(), encoders::rightTicks(),
-                         gTiltFault, gBlocked, distance::cm());
+                         gTiltFault, gBlocked, distance::cm(), ENABLE_SHARP, gImuOk);
   }
 
 #if ENABLE_MIC_STREAMING

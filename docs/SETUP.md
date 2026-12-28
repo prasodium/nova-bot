@@ -63,7 +63,8 @@ controller connects. Autonomy is **off** by default
 python tools/monitor.py              # live telemetry + manual WASD teleop
 ```
 
-Keys: `W/A/S/D` drive · `SPACE` stop · `E` toggle autonomy · `Q` quit.
+Keys: `W/A/S/D` drive · `SPACE` stop · `E` toggle autonomy ·
+`X` emergency stop (latches) · `R` reset it · `Q` quit.
 
 ## 5. Verify motion conventions (wheels raised)
 

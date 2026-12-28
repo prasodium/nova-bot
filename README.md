@@ -24,6 +24,18 @@ decides what to do next.
 
 ---
 
+## Check the safety behavior without hardware
+
+```bash
+python tools/simulate.py                 # real firmware + backend logic, simulated robot (needs g++)
+python tools/replay.py logs/*/*.jsonl    # replay session logs offline (Python only)
+```
+
+No ESP32, camera or OpenAI key is needed. What is guarded, what is not, and how
+to run the public benchmark: [`docs/SAFETY.md`](docs/SAFETY.md).
+
+---
+
 ## Capabilities
 
 - **Perception** — captures the scene through a XIAO ESP32-S3 Sense camera node.
@@ -45,7 +57,8 @@ decides what to do next.
 
 > **Sensor limitation.** The SHARP GP2Y0A41SK0F senses *forward only*, in the
 > 4–30 cm band. It is a front bumper, not a 360° scanner. Keep speeds modest and
-> do not rely on it for side or rear clearance.
+> do not rely on it for side or rear clearance. **It is disabled in the default
+> build** (`ENABLE_SHARP 0`): fit the sensor, then set it to `1` in `config.h`.
 
 ---
 
@@ -99,8 +112,14 @@ ai-robot/
 │   ├── main_controller/       ESP32 DevKit v1 — motors, encoders, IMU, audio
 │   └── vision_node/           XIAO ESP32-S3 Sense — camera HTTP server
 ├── backend/                   Python "brain" — FastAPI + LLM + STT/TTS
+├── eval/adapter.py            Adapter for the eval-mobility benchmark
+├── logs/                      Session logs for offline replay
+├── sim/                       Host build of the firmware + simple robot model
+├── tests/                     Automated safety tests
 ├── tools/
-│   └── monitor.py             Teleop and telemetry CLI
+│   ├── monitor.py             Teleop and telemetry CLI
+│   ├── simulate.py            Closed-loop safety scenarios
+│   └── replay.py              Offline replay of session logs
 ├── examples/                  Sample messages for offline testing
 └── .github/workflows/         CI: builds flashable .bin files
 ```
@@ -161,7 +180,7 @@ following:
   polarity, and the steering sign convention before letting it drive.
 - **Keep a physical e-stop (power cut) within reach** during early testing.
 - The firmware enforces local reflexes that work without the cloud: IR
-  hard-stop, tilt cutoff, stall/impact back-off, and a command watchdog that
+  hard-stop (once `ENABLE_SHARP` is `1`), tilt cutoff, stall/impact back-off, and a command watchdog that
   stops the motors if the link drops. Audio playback never blocks these loops.
 - Do not power the motors from the ESP32's 5 V/3V3 pins — see
   [`docs/HARDWARE.md`](docs/HARDWARE.md).
@@ -173,6 +192,7 @@ following:
 | Document | Contents |
 |----------|----------|
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Node responsibilities, control loops, failure handling |
+| [`docs/SAFETY.md`](docs/SAFETY.md) | Guarded hazards, scope, known limits, how to verify |
 | [`docs/HARDWARE.md`](docs/HARDWARE.md) | Bill of materials, motor-driver options, power design |
 | [`docs/WIRING.md`](docs/WIRING.md) | Pin-by-pin wiring tables for both boards |
 | [`docs/PROTOCOL.md`](docs/PROTOCOL.md) | Complete WebSocket message reference |

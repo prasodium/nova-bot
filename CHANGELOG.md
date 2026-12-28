@@ -3,6 +3,49 @@
 All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.0] — 2026-12-28
+
+Safety release: motion can now be tested without hardware, and the faults those
+tests found are fixed.
+
+### Added
+
+- **Firmware simulator** (`sim/`, `tools/simulate.py`): compiles the real main
+  controller code for the PC and runs closed-loop safety scenarios.
+- **Session recording and offline replay** (`RECORD_SESSION`, `tools/replay.py`).
+- **Safety gate** (`backend/safety/`): every motion command passes it. Refuses
+  motion on stale telemetry, tilt or a latched e-stop, and forward motion towards
+  an obstacle; caps speed.
+- **Latching emergency stop**: `/estop`, `/estop/reset`, `X`/`R` in the monitor.
+- **Benchmark adapter** for eval-mobility, automated tests, and a CI workflow.
+- Telemetry fields `distance_ok` and `imu_ok`.
+
+### Fixed — Firmware
+
+- `turn_to` kept turning after the link was lost, and turned forever if the IMU
+  was missing. It now ends on disconnect or after 5 s, and is refused without an IMU.
+- Stall detection never tripped while `drive` commands arrived faster than
+  `STALL_MS`, because each one reset its timer.
+- An earlier `drive` could resume after a `turn_to` finished.
+- `blocked` stayed latched after a completed turn, so an autonomous robot kept
+  turning around at a wall instead of driving off.
+- Non-finite speeds drove at full speed; the backend could configure a watchdog
+  of any length. Both are now rejected or bounded.
+
+### Fixed — Backend
+
+- An LLM decision still in flight when stop was pressed was carried out afterwards.
+- "Nova, stop, I'm dizzy" changed the robot's face instead of stopping it. Stop
+  now takes priority and is sent before the spoken reply.
+- A negative LLM speed reversed the action, so "backward" could drive forward
+  past the obstacle check.
+- Readings from before a disconnect were treated as current.
+
+### Fixed — Build
+
+- `espressif32` is pinned to 6.12.0. Unpinned builds now fetch 9.0.0, which no
+  longer has the I2S driver used here, and fail.
+
 ## [1.1.0] — 2026-06-10
 
 Code-review release. Fixes four functional bugs, one safety-level design flaw,
