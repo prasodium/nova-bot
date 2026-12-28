@@ -12,6 +12,7 @@ tests found are fixed.
 
 - **Firmware simulator** (`sim/`, `tools/simulate.py`): compiles the real main
   controller code for the PC and runs closed-loop safety scenarios.
+- **Animated view** of the scenarios (`tools/visualize.py`, `docs/simulation.html`).
 - **Session recording and offline replay** (`RECORD_SESSION`, `tools/replay.py`).
 - **Safety gate** (`backend/safety/`): every motion command passes it. Refuses
   motion on stale telemetry, tilt or a latched e-stop, and forward motion towards
