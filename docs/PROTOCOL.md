@@ -36,6 +36,8 @@ follow this convention.
   "tilt_fault": false,
   "blocked": false,
   "distance_cm": 23.4,
+  "distance_ok": true,
+  "imu_ok": true,
   "link": "ok"
 }
 ```
@@ -43,8 +45,10 @@ follow this convention.
 | Field | Meaning |
 |-------|---------|
 | `tilt_fault` | IMU pitch/roll beyond `TILT_LIMIT_DEG`; motors are cut locally |
-| `blocked` | Latched obstacle flag (IR hard-stop, stall, or impact); cleared by the next `drive` |
+| `blocked` | Latched obstacle flag (IR hard-stop, stall, or impact); cleared by the next `drive` or a completed `turn_to` |
 | `distance_cm` | Forward SHARP IR reading (≈4–30 cm; ~35 = nothing in range) |
+| `distance_ok` | `false` if no distance sensor is fitted; `distance_cm` is then a placeholder |
+| `imu_ok` | `false` if the IMU was not found at boot; `turn_to` is then refused |
 
 ### `event` (asynchronous)
 
@@ -97,7 +101,9 @@ Issuing a `drive` clears the latched `blocked` flag (the brain has reacted).
 { "type": "cmd", "cmd_id": 43, "action": "turn_to", "heading_deg": 180 }
 ```
 
-Rotates in place until `heading_deg` is reached within ±3°.
+Rotates in place until `heading_deg` is reached within ±3°. The turn is abandoned
+if the link drops or after `TURN_TIMEOUT_MS` (5 s). Refused (`ok: false`) without
+an IMU. Any earlier `drive` is cancelled.
 
 ### `cmd: stop`
 
@@ -141,6 +147,9 @@ SH1106 display is wired.
 { "type": "cmd", "action": "config", "max_speed": 0.4, "cmd_timeout_ms": 800 }
 ```
 
+`max_speed` is limited to 0..1 and `cmd_timeout_ms` to at most
+`CMD_TIMEOUT_MAX_MS` (2 s).
+
 ---
 
 ## Audio framing
@@ -156,4 +165,6 @@ SH1106 display is wired.
   (default 800 ms), the controller zeroes its motion targets.
 - **Reconnection.** The WebSocket client retries every 2 s and runs a
   15 s heartbeat; on disconnect the watchdog stops the motors.
+- A command with a missing, non-numeric or non-finite required value stops the
+  robot and is ack'd with `"ok": false`.
 - Unknown `type` or `action` values are ignored (commands are still ack'd).

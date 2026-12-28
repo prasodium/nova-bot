@@ -14,6 +14,7 @@ import json
 import config
 from openai import AsyncOpenAI
 from ai import vision
+from ai.decision import FALLBACK, parse_decision
 
 _client: AsyncOpenAI | None = None
 
@@ -46,35 +47,11 @@ Reply with ONLY a JSON object, no prose, no markdown fences:
  "mood": "neutral"|"happy"|"angry"|"love"|"shy"|"sad"|"sleepy"|"surprised"|"dizzy"}
 Keep "scene" under 15 words. Keep "say" empty unless something is worth announcing."""
 
-_FALLBACK = {"scene": "uncertain", "action": "stop", "speed": 0.0, "say": "", "mood": "neutral"}
-
-def _extract_json(text: str) -> dict:
-    text = text.strip()
-    if text.startswith("```"):
-        text = text.strip("`")
-        if text.lower().startswith("json"):
-            text = text[4:]
-    start, end = text.find("{"), text.rfind("}")
-    if start >= 0 and end > start:
-        text = text[start:end + 1]
-    try:
-        d = json.loads(text)
-        return {
-            "scene": str(d.get("scene", ""))[:120],
-            "action": str(d.get("action", "stop")).lower(),
-            "speed": float(d.get("speed", 0.4)),
-            "say": str(d.get("say", ""))[:200],
-            "mood": str(d.get("mood") or "neutral"),
-        }
-    except Exception as e:
-        print(f"[planner] bad JSON from model ({e}): {text[:120]!r}")
-        return dict(_FALLBACK)
-
 async def decide(jpeg: bytes, telemetry: dict, goal: str) -> dict:
     """Run one perception->decision step. Returns a decision dict."""
     if not config.OPENAI_API_KEY:
         print("[planner] no OPENAI_API_KEY set — returning stop")
-        return dict(_FALLBACK)
+        return dict(FALLBACK)
 
     tele = {k: telemetry.get(k) for k in
             ("heading_deg", "pitch_deg", "roll_deg", "left_rpm", "right_rpm",
@@ -98,7 +75,7 @@ async def decide(jpeg: bytes, telemetry: dict, goal: str) -> dict:
             ],
         )
         text = msg.choices[0].message.content
-        return _extract_json(text)
+        return parse_decision(text)
     except Exception as e:
         print(f"[planner] LLM call failed: {e}")
-        return dict(_FALLBACK)
+        return dict(FALLBACK)

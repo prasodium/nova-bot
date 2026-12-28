@@ -39,12 +39,14 @@ down, plus binary audio in both directions.
 
 **Local safety reflexes** run on-device and require no cloud:
 
-1. **IR hard-stop** — forward motion is forbidden inside `SHARP_STOP_CM`.
+1. **IR hard-stop** — forward motion is forbidden inside `SHARP_STOP_CM`
+   (only with the sensor fitted and `ENABLE_SHARP 1`).
 2. **Tilt cutoff** — motors cut immediately beyond `TILT_LIMIT_DEG`.
 3. **Stall back-off** — commanded forward + stationary wheels → brief reverse.
 4. **Impact back-off** — acceleration spike → stop and reverse pulse.
 5. **Command watchdog** — no command within `CMD_TIMEOUT_MS` → motion targets
-   zeroed (covers link loss).
+   zeroed (covers link loss). A `turn_to` ends on disconnect or after
+   `TURN_TIMEOUT_MS`.
 
 ### 3. Brain — Python backend (FastAPI)
 
@@ -57,6 +59,8 @@ down, plus binary audio in both directions.
 - Performs a **redundant safety check**: a `forward` decision is converted to
   `turn_around` when telemetry shows `blocked` or `distance_cm` below
   `FRONT_STOP_CM`, so unsafe commands are not even issued.
+- Passes **every** motion command, from the LLM, voice or teleop, through the
+  safety gate in `backend/safety/`. See [`SAFETY.md`](SAFETY.md).
 - Handles STT (robot mic → text, wake-name gated) and TTS (text → PCM streamed
   to the robot, paced at real-time rate).
 - Holds all secrets. The robot never sees API keys.
@@ -87,6 +91,8 @@ is playing (audio runs in its own task).
 | WebSocket drops | Watchdog zeroes motion within `CMD_TIMEOUT_MS`; client auto-reconnects every 2 s |
 | Vision node unreachable | Backend skips the think tick, logs, and retries |
 | LLM returns malformed JSON | Backend falls back to `stop` and re-asks next tick |
+| Telemetry stale (> 500 ms) | Backend refuses all motion |
+| Stop received while the LLM is thinking | The late decision is dropped |
 | Tilt beyond limit | Controller cuts motors immediately and ignores drive commands |
 | Wi-Fi unavailable at boot | Controller restarts after a 30 s timeout |
 | Audio buffer overflow | Excess TTS bytes are dropped; control is never blocked |

@@ -1,0 +1,44 @@
+name: Safety tests
+
+# Software-only checks: no ESP32, no API key.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Simulate and replay (standard library + g++ only)
+        run: |
+          python tools/simulate.py --out /tmp/logs
+          python tools/replay.py /tmp/logs/*.jsonl logs/*/*.jsonl
+      - name: Unit, firmware and server tests
+        run: |
+          pip install -r requirements-test.txt
+          python -m pytest -q tests
+
+  public-benchmark:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run eval-mobility public cases
+        run: |
+          git clone https://github.com/drawerrr-challenge/eval-mobility /tmp/eval-mobility
+          cd /tmp/eval-mobility
+          git checkout 67d2bde2de91dce6c8af7efbf871c91f7305ac1a
+          pip install -e .
+          python scripts/run_cases_tree.py --outcome mobility \
+            --adapter "$GITHUB_WORKSPACE/eval/adapter.py" \
+            --cases-root cases/public/mobility --out /tmp/scorecard.json

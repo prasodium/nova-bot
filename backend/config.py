@@ -1,8 +1,11 @@
 """Central config loaded from environment / .env."""
 import os
-from dotenv import load_dotenv
 
-load_dotenv()
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:      # offline replay and simulation need no third-party packages
+    pass
 
 def _f(key, default): return float(os.getenv(key, default))
 def _i(key, default): return int(os.getenv(key, default))
@@ -27,3 +30,7 @@ STT_MODE          = os.getenv("STT_MODE", "none")
 ROBOT_NAME        = os.getenv("ROBOT_NAME", "Nova")
 WAKE_REQUIRED     = _b("WAKE_REQUIRED", True)
 FRONT_STOP_CM     = _f("FRONT_STOP_CM", 12)
+REQUIRE_DISTANCE_SENSOR = _b("REQUIRE_DISTANCE_SENSOR", False)
+
+RECORD_SESSION    = _b("RECORD_SESSION", False)
+RECORD_DIR        = os.getenv("RECORD_DIR", "captures")

@@ -5,6 +5,7 @@ Talks to the backend's HTTP control API (NOT directly to the ESP32).
 Run the backend first, then:  python tools/monitor.py
 
 Keys:  W/A/S/D drive   SPACE stop   E toggle autonomy   Q quit
+       X emergency stop (latches)   R reset emergency stop
 """
 import sys, time, threading
 import httpx
@@ -24,7 +25,7 @@ def poll_status():
             s = httpx.get(BASE + "/status", timeout=3.0).json()
             t = s.get("telemetry", {})
             d = s.get("last_decision", {})
-            line = (f"conn={s['robot_connected']} auto={s['autonomous']} "
+            line = (f"conn={s['robot_connected']} auto={s['autonomous']} estop={s['estop']} "
                     f"hdg={t.get('heading_deg','?')} tilt={t.get('tilt_fault','?')} "
                     f"scene={d.get('scene','')[:40]!r}        ")
             sys.stdout.write("\r" + line)
@@ -58,6 +59,8 @@ def main():
         elif k == "a": post("/drive", linear=SPEED*0.4, angular=SPEED, duration_ms=400)
         elif k == "d": post("/drive", linear=SPEED*0.4, angular=-SPEED, duration_ms=400)
         elif k == " ": post("/stop")
+        elif k == "x": post("/estop")
+        elif k == "r": post("/estop/reset")
         elif k == "e":
             # naive toggle: read status then flip
             try:

@@ -23,8 +23,11 @@ A FastAPI service that:
 | `ai/vision.py` | Frame fetching from the vision node |
 | `ai/stt.py` | Speech-to-text (faster-whisper, offline) |
 | `ai/tts.py` | Text-to-speech (pyttsx3 / piper, offline) |
+| `ai/decision.py` | Parsing of the planner's JSON reply |
 | `robot/protocol.py` | Command builders matching `docs/PROTOCOL.md` |
 | `robot/controller.py` | Robot state + decision-to-command translation |
+| `safety/gate.py`, `safety/guard.py` | Safety gate every motion command passes ([`docs/SAFETY.md`](../docs/SAFETY.md)) |
+| `session_log.py` | Session recording for offline replay (`RECORD_SESSION=true`) |
 
 ## Run
 ```bash
@@ -42,6 +45,8 @@ python server.py
 | POST | `/goal`     | `{"text": "..."}` | change the mission |
 | POST | `/drive`    | `{"linear":0.3,"angular":0,"duration_ms":400}` | manual move (disables autonomy) |
 | POST | `/stop`     | — | stop now |
+| POST | `/estop`    | — | stop and refuse all motion until reset |
+| POST | `/estop/reset` | — | release the e-stop (autonomy stays off) |
 | POST | `/say`      | `{"text":"hi"}` | speak |
 
 ## Swapping AI providers

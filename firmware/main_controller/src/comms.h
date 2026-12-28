@@ -9,7 +9,8 @@ namespace comms {
   bool connected();
   String localIP();   // valid once begin() returns (it blocks until WiFi joins)
   void sendTelemetry(float heading, float pitch, float roll,
-                     float lrpm, float rrpm, long lt, long rt, bool tiltFault, bool blocked, float distanceCm);
+                     float lrpm, float rrpm, long lt, long rt, bool tiltFault, bool blocked, float distanceCm,
+                     bool distanceOk, bool imuOk);
   void sendAck(uint32_t cmdId, bool ok);
   void sendEvent(const char *name, bool value);
   void sendBinary(const uint8_t *data, size_t len);   // e.g. mic audio

@@ -82,7 +82,11 @@
 // ---------- SHARP GP2Y0A41SK0F IR distance sensor (4-30 cm, ANALOG) ----------
 // MUST use an ADC1 pin (GPIO 32-39) because ADC2 is unusable while WiFi is on.
 // GPIO 32 was freed by moving PIN_PWMB to GPIO 17 (see above).
-#define ENABLE_SHARP     0     // no sensor wired yet — distance::cm() reports SHARP_FAR_CM (clear)
+// 0 = no sensor wired: the IR hard-stop is INACTIVE and telemetry reports
+// distance_ok=false. Set to 1 once the sensor is fitted (docs/HARDWARE.md).
+#ifndef ENABLE_SHARP
+#define ENABLE_SHARP     0
+#endif
 #define PIN_SHARP_ADC    32        // ADC1_CH4
 #define SHARP_STOP_CM    9.0f      // HARD STOP: cut forward motion if closer than this
 #define SHARP_SLOW_CM    18.0f     // advisory: brain should slow/avoid within this
@@ -105,6 +109,8 @@
 #define CONTROL_HZ        50          // PID/IMU update rate
 #define TELEMETRY_HZ      10          // telemetry push rate
 #define CMD_TIMEOUT_MS    800         // stop motors if no cmd within this window
+#define CMD_TIMEOUT_MAX_MS 2000       // the backend may not raise the watchdog above this
+#define TURN_TIMEOUT_MS   5000        // give up on a turn_to that has not converged by then
 #define MAX_SPEED_DEFAULT 0.6f        // 0..1 cap on commanded speed
 
 // ---------- PID (velocity, per wheel). Tune on the bench! ----------

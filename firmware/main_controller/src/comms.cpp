@@ -62,7 +62,8 @@ void comms::sendBinary(const uint8_t *data, size_t len) {
 }
 
 void comms::sendTelemetry(float heading, float pitch, float roll,
-                          float lrpm, float rrpm, long lt, long rt, bool tiltFault, bool blocked, float distanceCm) {
+                          float lrpm, float rrpm, long lt, long rt, bool tiltFault, bool blocked, float distanceCm,
+                          bool distanceOk, bool imuOk) {
   if (!wsConnected) return;
   JsonDocument doc;
   doc["type"] = "telemetry";
@@ -77,6 +78,8 @@ void comms::sendTelemetry(float heading, float pitch, float roll,
   doc["tilt_fault"] = tiltFault;
   doc["blocked"] = blocked;
   doc["distance_cm"] = distanceCm;
+  doc["distance_ok"] = distanceOk;   // false = sensor not fitted, distance_cm is a placeholder
+  doc["imu_ok"] = imuOk;
   doc["link"] = "ok";
   String out; serializeJson(doc, out);
   ws.sendTXT(out);
