@@ -12,6 +12,9 @@ python tools/simulate.py                       # Python 3.10+ and g++ or clang++
 python tools/replay.py logs/*/*.jsonl          # Python 3.10+ only
 python tools/replay.py -v logs/simulated/person_steps_in.jsonl
 
+# Animated view of the scenarios (writes docs/simulation.html)
+python tools/visualize.py
+
 # All automated tests
 pip install -r requirements-test.txt && python -m pytest tests
 ```

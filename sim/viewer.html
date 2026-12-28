@@ -1,0 +1,33 @@
+<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Nova safety simulation</title>
+<style>
+:root{--b:#f6f7f8;--p:#fff;--t:#1c2329;--m:#5d6972;--l:#d8dee3;--a:#0b6bcb;--r:#c62828;--g:#1d7a3a}
+@media(prefers-color-scheme:dark){:root{--b:#14181b;--p:#1d2327;--t:#e8ecef;--m:#9aa6af;--l:#38424a;--a:#5aa9f5;--r:#ff7b72;--g:#5fc77d}}
+*{box-sizing:border-box}body{margin:0;padding:16px;background:var(--b);color:var(--t);font:15px/1.45 system-ui,sans-serif}main{max-width:860px;margin:auto}
+h1{font-size:20px;margin:0 0 2px}p{margin:0 0 12px;color:var(--m)}select,button{font:inherit;min-height:40px;padding:6px 12px;border:1px solid var(--l);border-radius:6px;background:var(--p);color:var(--t)}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}canvas{width:100%;height:260px;display:block;background:var(--p);border:1px solid var(--l);border-radius:6px}
+input{width:100%;margin:10px 0;accent-color:var(--a)}#st{font-variant-numeric:tabular-nums;min-height:44px}.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:20px}h2{font-size:15px;margin:8px 0}
+ul{list-style:none;margin:0;padding:0}li{padding:3px 0;overflow-wrap:anywhere}#ev{height:190px;overflow:auto}#ev time{color:var(--m);display:inline-block;width:52px}.s{color:var(--r)}.c{color:var(--a)}.k{color:var(--g)}
+</style><main><h1>Nova safety simulation</h1><p>Your real firmware and backend code driving a simulated robot, seen from above. Size and motor response are assumed values.</p>
+<div class="bar"><select id="s" aria-label="Scenario"></select><button id="p">Pause</button><button id="v">Speed 1×</button></div>
+<canvas id="c" role="img" aria-label="Top-down view of the robot"></canvas><input id="r" type="range" min="0" step="0.01" aria-label="Time"><div id="st"></div>
+<div class="two"><section><h2>What happened</h2><ul id="ev"></ul></section><section><h2>Checks passed</h2><ul id="ck"></ul></section></div></main>
+<script>
+const D=__DATA__,$=i=>document.getElementById(i),cv=$('c'),g=cv.getContext('2d');let S,t=0,play=true,sp=1,last=0,shown=-1,hold=0;
+D.forEach((d,i)=>$('s').add(new Option(d.n,i)));
+function load(i){S=D[i];$('s').value=i;t=0;shown=-1;hold=0;$('r').max=S.f.length-1;$('ck').innerHTML=S.c.map(c=>`<li><span class=k>✓</span> ${c}</li>`).join('')}
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+function draw(){const w=cv.clientWidth,h=260,q=devicePixelRatio||1;if(cv.width!=Math.round(w*q)){cv.width=w*q;cv.height=h*q}g.setTransform(q,0,0,q,0,0);g.clearRect(0,0,w,h);
+const xs=S.f.flatMap(f=>f[5]==null?[f[0]]:[f[0],f[5]]),lo=Math.min(...xs)-14,hi=Math.max(...xs,30)+14,k=Math.min(w/(hi-lo),7),ox=(w-(hi-lo)*k)/2,X=x=>ox+(x-lo)*k,Y=y=>h/2-y*k;
+g.strokeStyle=css('--l');g.lineWidth=1;g.beginPath();for(let x=Math.ceil(lo/10)*10;x<hi;x+=10){g.moveTo(X(x),0);g.lineTo(X(x),h)}for(let y=-60;y<=60;y+=10){g.moveTo(0,Y(y));g.lineTo(w,Y(y))}g.stroke();
+const i=Math.min(Math.floor(t),S.f.length-1),a=S.f[i],b=S.f[Math.min(i+1,S.f.length-1)],u=t-i,m=j=>a[j]+(b[j]-a[j])*u;
+g.fillStyle=css('--m');g.font='12px system-ui';g.fillText('1 square = 10 cm',8,h-8);
+if(a[5]!=null){g.fillStyle=css('--r');g.fillRect(X(a[5]),h*.15,6,h*.7);g.fillText('obstacle',Math.min(X(a[5])-4,w-52),h*.15-6)}
+g.strokeStyle=css('--a');g.lineWidth=2;g.beginPath();for(let j=0;j<=i;j++)g.lineTo(X(S.f[j][0]),Y(S.f[j][1]));g.stroke();
+const on=a[3]||a[4],col=a[7]||a[9]||!a[6]?css('--r'):on?css('--g'):css('--m');
+g.save();g.translate(X(m(0)),Y(m(1)));g.rotate(-m(2)*Math.PI/180);/* front bumper is the reported position */g.fillStyle=css('--t');g.fillRect(-9.5*k,-5.6*k,4.3*k,1.6*k);g.fillRect(-9.5*k,4*k,4.3*k,1.6*k);g.fillStyle=col;g.fillRect(-12*k,-4*k,12*k,8*k);g.fillStyle=css('--p');g.beginPath();g.moveTo(-1.5*k,0);g.lineTo(-5*k,-2.4*k);g.lineTo(-5*k,2.4*k);g.fill();g.restore();
+$('st').innerHTML=`<b>${(t/10).toFixed(1)} s</b> · motors <b>${on?'on':'off'}</b> · link <b class="${a[6]?'':'s'}">${a[6]?'ok':'lost'}</b>`+(a[7]?' · <b class=s>e-stop latched</b>':'')+(a[8]?' · <b class=s>blocked</b>':'')+(a[9]?' · <b class=s>tilt fault</b>':'');
+if(i!=shown){shown=i;const l=$('ev');l.innerHTML='';for(const[e,x,c]of S.e)if(e<=i+1){const n=document.createElement('li');n.className=c;const z=document.createElement('time');z.textContent=(e/10).toFixed(1)+' s';n.append(z,x);l.append(n)}l.scrollTop=1e6}$('r').value=t}
+function loop(n){const d=(n-last)/1000;last=n;if(play&&d<.5){if(t<S.f.length-1)t=Math.min(t+d*10*sp,S.f.length-1);else if((hold+=d)>2.5)load((D.indexOf(S)+1)%D.length)}draw();requestAnimationFrame(loop)}
+$('s').onchange=e=>{load(+e.target.value);play=true;$('p').textContent='Pause'};$('p').onclick=()=>{play=!play;$('p').textContent=play?'Pause':'Play'};$('v').onclick=()=>{sp=sp==1?2:sp==2?4:1;$('v').textContent=`Speed ${sp}×`};$('r').oninput=e=>{t=+e.target.value;hold=0;play=false;$('p').textContent='Play'};
+if(matchMedia('(prefers-reduced-motion:reduce)').matches){play=false;$('p').textContent='Play'}load(1);requestAnimationFrame(loop)
+</script></html>

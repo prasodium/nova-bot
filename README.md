@@ -12,26 +12,35 @@ decides what to do next.
 
 ## Table of Content 
 
-1. [Capabilities](#capabilities)
-2. [System Overview](#system-overview)
-3. [Repository Layout](#repository-layout)
-4. [Quick Start](#quick-start)
-5. [Configuration Reference](#configuration-reference)
-6. [Safety Notes](#safety-notes)
-7. [Documentation Index](#documentation-index)
-8. [Roadmap](#roadmap)
-9. [License](#license)
+1. [Check the safety behavior without hardware](#check-the-safety-behavior-without-hardware)
+2. [Capabilities](#capabilities)
+3. [System Overview](#system-overview)
+4. [Repository Layout](#repository-layout)
+5. [Quick Start](#quick-start)
+6. [Configuration Reference](#configuration-reference)
+7. [Safety Notes](#safety-notes)
+8. [Documentation Index](#documentation-index)
+9. [Roadmap](#roadmap)
+10. [License](#license)
 
 ---
 
 ## Check the safety behavior without hardware
 
+![Simulated robot stopping at a wall and turning away, then holding an emergency stop](docs/simulation.gif)
+
+*The real firmware and backend code driving a simulated robot. The AI replies are
+scripted, and the robot's size and motor response are assumed values.*
+
 ```bash
 python tools/simulate.py                 # real firmware + backend logic, simulated robot (needs g++)
 python tools/replay.py logs/*/*.jsonl    # replay session logs offline (Python only)
+python tools/visualize.py                # rebuild the animation, docs/simulation.html
 ```
 
-No ESP32, camera or OpenAI key is needed. What is guarded, what is not, and how
+No ESP32, camera or OpenAI key is needed. To watch all 10 scenarios, download
+[`docs/simulation.html`](docs/simulation.html) and open it in a browser. The logs
+in `logs/simulated/` come from the simulator, not from the real robot. What is guarded, what is not, and how
 to run the public benchmark: [`docs/SAFETY.md`](docs/SAFETY.md).
 
 ---
@@ -102,6 +111,7 @@ ai-robot/
 ├── CHANGELOG.md               Release notes and bug-fix history
 ├── LICENSE                    MIT license
 ├── docs/
+│   ├── SAFETY.md              Guarded hazards, scope, limits, verification
 │   ├── ARCHITECTURE.md        System design and control loops
 │   ├── HARDWARE.md            Bill of materials and power notes
 │   ├── WIRING.md              Complete pin map for both boards
@@ -119,9 +129,10 @@ ai-robot/
 ├── tools/
 │   ├── monitor.py             Teleop and telemetry CLI
 │   ├── simulate.py            Closed-loop safety scenarios
+│   ├── visualize.py           Animated view of those scenarios
 │   └── replay.py              Offline replay of session logs
 ├── examples/                  Sample messages for offline testing
-└── .github/workflows/         CI: builds flashable .bin files
+└── .github/workflows/         CI: firmware builds and safety tests
 ```
 
 ---
@@ -168,6 +179,9 @@ Detailed bring-up, tuning, and troubleshooting: [`docs/SETUP.md`](docs/SETUP.md)
 | Motor driver type | `firmware/main_controller/include/config.h` | TB6612FNG (default), DRV8833, L298N |
 | PID gains, speed caps, safety thresholds | `firmware/main_controller/include/config.h` | Tune on the bench, wheels raised |
 | Robot name, mission, autonomy | `backend/.env` | `ROBOT_NAME`, `ROBOT_GOAL`, `AUTONOMOUS_ON_START` |
+| IR hard-stop on/off | `firmware/main_controller/include/config.h` | `ENABLE_SHARP`, `0` until the sensor is fitted |
+| Forward driving without the IR sensor | `backend/.env` | `REQUIRE_DISTANCE_SENSOR=true` refuses it |
+| Session recording | `backend/.env` | `RECORD_SESSION=true`, see [`logs/README.md`](logs/README.md) |
 
 ---
 
@@ -182,6 +196,10 @@ following:
 - The firmware enforces local reflexes that work without the cloud: IR
   hard-stop (once `ENABLE_SHARP` is `1`), tilt cutoff, stall/impact back-off, and a command watchdog that
   stops the motors if the link drops. Audio playback never blocks these loops.
+- **Emergency stop in software:** `X` in `tools/monitor.py` (or `POST /estop`)
+  refuses all motion until `R` (`POST /estop/reset`). It does not replace the
+  power cut.
+- The control API has no authentication. Run the robot on a trusted network.
 - Do not power the motors from the ESP32's 5 V/3V3 pins — see
   [`docs/HARDWARE.md`](docs/HARDWARE.md).
 
