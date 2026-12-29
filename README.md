@@ -217,6 +217,7 @@ following:
 | [`docs/SETUP.md`](docs/SETUP.md) | Bring-up, tuning, troubleshooting |
 | [`docs/FLASHING.md`](docs/FLASHING.md) | CI builds and browser-based flashing |
 | [`backend/README.md`](backend/README.md) | Backend service and HTTP control API |
+| [`quadruped/README.md`](quadruped/README.md) | Separate project: 12-servo walking robot on an Arduino UNO Q |
 | [`CHANGELOG.md`](CHANGELOG.md) | Version history and fixes |
 
 ---
